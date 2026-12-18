@@ -254,8 +254,9 @@ export const page = String.raw`<!doctype html>
         el(box, "div", "変更　" + b.will_change.join("、"));
         el(box, "div", "触らない　" + b.will_not_touch.join("、"));
         const save = el(a, "button", "", "primary");
+        const willExecute = () => ["proceed", "steer"].includes(actions.value);
         actions.onchange = () => {
-          label.hidden = !["proceed", "steer"].includes(actions.value);
+          label.hidden = !willExecute();
           save.textContent =
             (view === 2 ? "回答を差し替え ・ " : "") + actions.selectedOptions[0].textContent;
         };
@@ -270,7 +271,7 @@ export const page = String.raw`<!doctype html>
             revision: c.revision,
             confirmed_state_version: c.confirmed_state_version,
             action_type: actions.value,
-            execute: actions.value === "steer",
+            execute: willExecute(),
             selected_option_id: choice,
             instruction: note.value.trim() || undefined,
             scope: !label.hidden && wide.checked ? "work_wide" : "one_off",
