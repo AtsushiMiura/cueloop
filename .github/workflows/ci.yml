@@ -1,0 +1,31 @@
+name: CueLoop CI
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    # The CPU regression test uses the fractional seconds reported by macOS ps.
+    runs-on: macos-15
+    timeout-minutes: 15
+    env:
+      WRANGLER_SEND_METRICS: 'false'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26.15.0'
+          package-manager-cache: false
+      - name: Check tracked files before installing dependencies
+        run: node scripts/check-public.mjs
+      - name: Apply migrations to empty SQLite and check foreign keys
+        run: node scripts/check-migrations.mjs
+      - run: npm ci
+      - name: Type check
+        run: npm run check
+      - name: Run SQLite and Workers D1 tests
+        run: npm test

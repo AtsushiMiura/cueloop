@@ -1,0 +1,1 @@
+CREATE TABLE IF NOT EXISTS benchmark_jobs(run TEXT NOT NULL,slot INTEGER NOT NULL,cue_id TEXT NOT NULL,started_at INTEGER,outcome TEXT, PRIMARY KEY(run,slot))
