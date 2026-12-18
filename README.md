@@ -1,68 +1,112 @@
 # CueLoop
 
-[設計書 v1.5](docs/cueloop-v1-design.md) の P0-A、P0-B、P0-C、P0-D のローカル検証用です。架空データで利用してください。
+CueLoop は、プロアクティブエージェントからの確認依頼を集約し、人間の判断と短い指示を受けて作業を再開するための Human-in-the-Loop（HITL）ワークフロー基盤です。Cloudflare Workers、D1、KV、Cloudflare Access で動作します。
 
-## 起動
+外部システムからの情報取得や成果物の更新は、エージェント側が既存の権限で行います。CueLoop は、案件ごとの確定方針・制約・静観ルールを保存する二次記憶、根拠や変更範囲の検証、人間の判断記録、排他受領と実行証跡の管理を担当します。
 
-macOS、Node.js 26.15、npm で確認しています。バージョンを固定した依存関係をロックファイルから復元します。
+現在は Phase 0（P0-A〜P0-D）の実機検証を終え、Phase 1 の実務検証へ移行する段階です。UI は最小構成の HTML/CSS/JS で提供しており、実データでの運用を経てから刷新する計画です。
+
+## 主な仕組み
+
+1つの Cloudflare Worker に2つのカスタムドメインを割り当て、人間向けの画面とエージェント向けの MCP エンドポイントを分離します。
+
+| 役割 | ホスト例 | 認証と責務 |
+|---|---|---|
+| 人間向け UI・API | `cueloop.example.test` | Cloudflare Access による JWT 検証が必須。判断待ち・PC確認・作業中・結果・静観の一覧表示と回答確定（`/api/human/*`） |
+| エージェント向け MCP | `cueloop-mcp.example.test` | OAuth 2.1（PKCE・DCR・KV）と静的 Bearer（`cl_pat_` プレフィックス）を併用。10個の MCP ツールと MCP Events を提供 |
+
+### 二次記憶と決定論的ガード
+`Work` には、人間が確定した状態とエージェント別の作業メモを分けて保存します。未解決カード（`pending` / `deferred_to_pc`）の重複登録、静観中または別経路完了済み案件への再掲、根拠や非変更範囲が空のカード、古い版に基づくリクエストはサーバー側で拒否します。
+
+### 排他受領と完了報告
+実行を伴う判断である `proceed` と `execute: true` の `steer` だけを未受領キューに入れます。エージェントは `ack_decision` で5分間のリースを取得し、完了時に `applied_in_place`・`prepared_safe_artifact`・`unapplied`・`failed`・`unknown` のいずれかを証跡付きで報告します。リース期限切れの案件は `needs_reconciliation` に隔離し、外部照合を行う `reconcile_execution` なしでは再実行できません。
+
+### Pull 正本と MCP Events
+未処理の判断は D1 に永続化し、`list_pending_decisions` による取得を正本とします。あわせて `decision.created` イベントの Webhook 配送に対応しています。配送時は Standard Webhooks 形式の HMAC 署名を付与し、購読開始時の challenge 検証と Outbox による再送を行います。
+
+### 判定モデルアダプター（既定オフ）
+[src/models.ts](src/models.ts) に、Workers AI の Clef 2 と Vertex AI の Gemini Decision 2 を扱う共通アダプターを実装しています。Vertex AI 側は Cloudflare Workers Federated Credentials による鍵レス接続に対応しています。通常のカード処理では既定で起動せず、実データ向けのマスキング規則と評価設計を整えてから有効化する方針です。
+
+## ドキュメントと構成
+
+初回は設計書とスキルに目を通し、配備や復旧の手順は必要なときに各ファイルを参照してください。
+
+| パス | 内容 |
+|---|---|
+| [docs/cueloop-v1-design.md](docs/cueloop-v1-design.md) | コア設計書 v1.5（5プリミティブ・状態遷移・D1競合制御・MCP 契約） |
+| [docs/phase1-roadmap.md](docs/phase1-roadmap.md) | Phase 1〜2 の方針（UI デザインシステム・バックアップ・CI/CD・コスト上限） |
+| [skills/cueloop/SKILL.md](skills/cueloop/SKILL.md) | 外部ツール非依存のエージェント向け汎用スキル |
+| [docs/runbook.md](docs/runbook.md) | 誤デプロイ・D1 復元・端末紛失・トークン漏洩時の復旧手順 |
+| [docs/p0-c-d-verification.md](docs/p0-c-d-verification.md) | MCP Events 自動起動と判定モデル比較の実機検証記録 |
+| [docs/phase1-readiness.md](docs/phase1-readiness.md) | 実機 CPU 最適化・プラグイン一本化・常設購読の自動更新記録 |
+| [migrations/](migrations) | D1 マイグレーション 5本（番号順に適用） |
+| [wrangler.example.jsonc](wrangler.example.jsonc) | Cloudflare Workers の設定例（Wrangler 4.175.0 固定） |
+
+## ローカルでの起動と検証
+
+macOS、Node.js 26.15、npm で動作確認しています。ローカル検証では実アカウント、Access、OAuth、外部 API キーを使いません。
+
+1. 依存関係をロックファイルから復元し、型検査・マイグレーション検査・全テストを実行します。
 
 ```sh
 npm ci
 npm run check
+npm run check:migrations
 npm test
+```
+
+2. ローカル開発サーバーを起動します。
+
+```sh
 npm run dev
 ```
 
-- ターミナルに表示されたループバック URL を開き、同じターミナルの Human PIN を入力します。架空の説明会カードが1件入っています。
-- MCP の接続先は同じ URL の `/mcp` です。エージェントは `Authorization: Bearer <alpha PAT>` を使います。PIN と PAT は毎回ランダムに発行します。ターミナル出力を公開しないでください。
-- 人間の判断を確定する `POST /api/human/submit_decision` には同一 Origin、JSON、`X-Human-Pin` が必要です。PAT を添えた要求は拒否します。ブラウザには PIN を永続保存しません。
-- Ctrl+C で停止します。データはプロセス内の一時 D1 にあり、次回起動時には引き継ぎません。実アカウント、Access、OAuth、API キーは使いません。
-- ローカル用の起動コードは [test/local.ts](test/local.ts) と [test/support.ts](test/support.ts) にあります。設定例にリモートの接続情報は含めていません。
+3. ターミナルに表示されるループバック URL をブラウザで開き、同じターミナルの Human PIN を入力します。架空の説明会カードが1件登録されています。
+4. エージェントからの接続先は同じ URL の `/mcp` です。`Authorization: Bearer <alpha PAT>` をヘッダーに付けて呼び出します。
 
-## 往復の確認
+PIN と PAT は起動ごとにランダム生成します。ターミナルの出力は公開しないでください。データはプロセス内の一時 D1 に保存されるため、Ctrl+C で停止すると消えます。ローカル用の起動コードは [test/local.ts](test/local.ts) と [test/support.ts](test/support.ts) にあります。
 
-1. `ensure_work` で安定した案件キーを渡し、`get_work_context` で最新の前提を取得します。カードは `create_cue`、改訂は現行版を指定する `revise_cue` です。[入力例](test/demo.ts) と [入力スキーマ](src/core/guards.ts) を参照してください。
-2. UI で回答します。実行を伴う判断のみ Pull と Outbox に入ります。`steer` の実行には `execute: true` が必要です。
-3. `list_pending_decisions` から取得し、`effective_confirmed_state_version` を `ack_decision.confirmed_state_version` として渡します。リースは5分です。実行直前に Work と原本を読み直し、変更があれば実行を止めます。外部ツールでの更新そのものは CueLoop の責務外です。
-4. `report_execution` に証跡を付けます。期限切れは Pull、文脈取得、Inbox 表示、復旧操作時に隔離されます。`reconcile_execution` で外部の結果を照合し、未実行と確認できた場合に限り `resolution: "retry"` と `confirmed_no_effect: true` を渡します。
+### 往復の基本手順
 
-コア書き込みは操作ごとに `idempotency_key` が必須です。同じ要求の再送時だけ同じキーを使います。DB 内のリース・失効の時刻は Unix ミリ秒、MCP Events の `refreshBefore` は ISO 8601 です。
+1. `ensure_work` で安定した案件キー（`dedup_key` または `external_ref`）を指定し、`get_work_context` で確定状態を取得します。
+2. `create_cue` で根拠・変更範囲・非変更範囲を添えてカードを登録します。既存カードの更新には現行の `revision` を指定する `revise_cue` を使います。入力例は [test/demo.ts](test/demo.ts)、厳密なスキーマは [src/core/guards.ts](src/core/guards.ts) にあります。
+3. UI から回答を確定します。`POST /api/human/submit_decision` は同一 Origin・JSON・人間認証を要求し、エージェントの PAT では確定できません。
+4. `list_pending_decisions` で未受領の判断を取得し、`effective_confirmed_state_version` を渡して `ack_decision` で受領します。
+5. 作業後に `report_execution` で結果と証跡を報告します。リース期限切れで隔離された件は、外部の状態を確認したうえで `reconcile_execution` を呼びます。
 
-## 公開前の確認
+コアの書き込み操作はすべて `idempotency_key` が必須です。同一リクエストの再送時だけ同じキーを再利用してください。DB 内のリース・失効時刻は Unix ミリ秒、MCP Events の `refreshBefore` は ISO 8601 で扱います。
 
-[CI](.github/workflows/ci.yml) は push とプルリクエストで実行します。デプロイは行いません。復旧時は [ランブック](docs/runbook.md) を参照してください。
+## Cloudflare Workers への配備
 
-- Gitで公開予定のファイルをステージしたら、リポジトリ直下で **push 前に** `npm run check:public` を実行します。対象はインデックス上の全追跡ファイルです。履歴や未ステージの編集は対象外です。既知の機密形式やローカル専用ファイルの検出に加え、差分中の個人情報も目視で確認してください。push 後の検出では漏洩を防げません。
-- `npm run check:migrations` は空のインメモリSQLiteに全マイグレーションを適用し、外部キーの定義と参照整合性を検査します。続いて上記の型チェックと全テストを実行してください。
+固有ドメイン、D1 と KV の ID、Access 設定、GCP プロジェクト情報はリポジトリに書かず、Git 管理外のローカル設定ファイルに分離します。
 
-## ローカル試験の境界
+1. [wrangler.example.jsonc](wrangler.example.jsonc) を `wrangler.local.jsonc` にコピーし、`env.dev` の各プレースホルダーを環境に合わせて置き換えます。
+2. `compatibility_flags` の `nodejs_compat` と `fetch_redirect_error`、`workers_dev: false`、`preview_urls: false` を維持します。`federated_credentials` は環境間で継承されないため、使用する環境ブロックに明記してください。
+3. D1 マイグレーション 5本を番号順に適用し、`users` と `auth_identities` に本人確認済みの `issuer` と `subject` を登録します。メールアドレスのみでの自動登録は行いません。
+4. UI ホスト全域と MCP ホストの `/oauth/authorize` に Cloudflare Access を設定し、`ACCESS_ISSUER`・`UI_AUD`・`AUTHORIZE_AUD`・`OAUTH_REDIRECTS` を指定します。開発用 PIN は両ホスト未設定のループバック環境でのみ有効にできます。
+5. MCP Events を使う場合は、32バイト乱数の Base64 文字列を Workers Secret の `HOOK_KEY` に登録し、管理者が確認した配信先ホスト1件を `HOOK_HOST` に設定します。既存の `HOOK_KEY` を上書きすると保存済みの購読情報を復号できなくなるため、鍵を変更したら再購読が必要です。
+6. `npx wrangler deploy --dry-run -c wrangler.local.jsonc --env dev` でバインディングと互換フラグを確認してから配備します。定期処理は5分間隔の Cron で期限切れリースの隔離と Outbox 配送を実行します。
 
-- [マイグレーション](migrations) はゼロ埋めした番号順にすべて適用します。直接の SQLite と Miniflare の D1 binding に共通の競合試験を実行します。小規模運用を想定し、コア更新は所有者単位の更新番号と試行 ID で競合を判定します。無関係な案件同士でも同一所有者なら再試行が発生します。
-- [CPU 試験](test/cpu.test.ts) は起動後の workerd 子プロセスの累積 CPU 時間を `ps` で読み、各経路を80回実行して平均を求めます。プロセス参照を禁止する環境では計測できません。ローカルの D1 エミュレーターを含む参考値です。[OAuth 経路の内訳と実機での単独リクエスト計測](docs/phase1-readiness.md) は別に記録しています。
-- [Events 試験](test/events.test.ts) は HTTPS の許可ホストを固定のローカル HTTP 受信サーバーに対応付けます。`HOOK_TRANSPORT` はテスト専用です。購読秘密は AES-GCM で暗号化し、更新時に新旧の鍵で一時的に署名します。再送は scheduled ハンドラーで検証します。実接続条件は下記参照。
-- [モデル試験](test/models.test.ts) はマスク済み架空入力とモックの AI・GCP を使用します。評価は入力マスキング関数とバインディングを注入した場合だけ起動します。通常のローカル UI から外部モデルには送信しません。実データ用のマスキング規則とモデル品質の評価は今後の作業です。
-- Wrangler 4.175.0 と互換フラグを [設定例](wrangler.example.jsonc) に固定しています。テスト用 workerd はフラグに対応した版を npm の overrides で指定しています。開発用 PIN 認証のまま公開しないでください。
+配備時のコスト対策として、公開 `/oauth/register` への WAF レート制限と、Workers・D1 の利用量アラート設定を推奨しています。詳細は [docs/phase1-roadmap.md](docs/phase1-roadmap.md) にまとめています。
 
+## CI と公開リポジトリの管理
 
-## P0-B の配備
+[GitHub Actions CI](.github/workflows/ci.yml) は push とプルリクエストごとに次の4項目を実行します。自動デプロイは行いません。
 
-設定例を git 管理外の `wrangler.local.jsonc` にコピーし、`env.dev` の各値を置換します。環境名は `--env dev` です。既存 Worker の名前・アカウント・GCP binding を照合してから dry-run してください。開発 PIN は両ホスト未設定のループバックでのみ明示的に有効にできます。
+| コマンド | 検証内容 |
+|---|---|
+| `npm run check:public` | Git インデックス上の全追跡ファイルから、ローカル専用設定・既知の機密トークン形式・未許可ドメインの混入を検出 |
+| `npm run check:migrations` | 空のインメモリ SQLite に全マイグレーションを適用し、外部キー制約の整合性を検証 |
+| `npm run check` | TypeScript の型検査を実行 |
+| `npm test` | SQLite 単体テストと Miniflare（Workers D1 binding）結合テスト、Events・モデル・仮 UI・CPU の各テストを実行 |
 
-- UI 全域と MCP 側の `/oauth/authorize` にだけ Access を適用し、各 AUD と共通 issuer を設定します。事前に users と auth_identities に本人確認済みの issuer・subject を登録してください。メールだけで自動登録はしません。
-- `OAUTH_REDIRECTS` は許可する HTTPS コールバック URL のカンマ区切り完全一致リストです。DCR、S256 PKCE、本人の同意を経て、接続クライアントごとに agent が作成されます。resource は MCP URL（末尾 /mcp）、scope は cueloop または個別ツール名です。OAuth 用 KV と D1 は環境ごとに分離してください。
-- 定期処理は5分間隔で期限切れリースを隔離し、Outbox を処理します。Events は追加同意が必要です。
+公開リポジトリに push する前に、変更をステージした状態でリポジトリ直下から `npm run check:public` を実行してください。差分に個人情報が含まれていないことも目視で確認します。
 
-## P0-C の購読
+## テストと固定入力ベンチマーク
 
-[購読更新の観測と復旧手順](docs/phase1-readiness.md#購読と復旧) を参照してください。通常は `HOOK_MAX_TTL_MS` を設定しません。検証時だけ、この値でサーバー側の有効期間をミリ秒単位で短縮できます。クライアントが指定した短い TTL を延長することはありません。
-
-- OAuth は `cueloop events` または `list_pending_decisions events` の明示同意が必要です。従来のアクセストークンとリフレッシュトークンは従来の権限を維持します。0005 は元の全10ツールを許可する有効な OAuth クライアントだけ上限を広げ、認可元が不明な旧購読を停止します。
-- `HOOK_KEY` は32バイトの乱数を Base64 化した Workers Secret です。既存鍵を上書きすると購読先と署名鍵を復号できなくなります。鍵の変更時は再購読が必要です。
-- `HOOK_HOST` は管理者が確認した OpenAI の配送先ホスト1個を非公開設定に指定します。未設定では配送を拒否し、OAuth 購読試行時のホスト名だけを event_host_observation に残します。クライアントの申告値は信頼せず、正規クライアントの購読要求と照合します。Workers の global fetch で接続時の非公開 IP ブロックを使い、HTTPS のリダイレクトを禁止します。ローカルの実配送は不可です。
-- 配送は少なくとも一度の方式で、再送の重複判定に eventId を使います。失効判定には D1 と OAuth Provider 1.4.2 の KV grant 形式を使います。ライブラリ変更時はテストを再実行してください。KV の伝播遅延や送信開始後の失効に備え、受領時にも必ず最新の判断を取得します。
-
-## P0-D の固定入力比較
-
-[実機検証記録](docs/p0-c-d-verification.md) にイベント起動の制約とモデル比較を記載しています。通常エントリは `src/index.ts` です。Workers AI の `AI` バインディング、WIF の `GCP`、非公開設定の `PROJECT` があっても通常のカードはモデルに送りません。
-
-[比較用エントリ](src/benchmark.ts) は固定の架空3例だけを送ります。テスト用テーブル定義は [benchmark_jobs](test/bench-jobs.sql.txt) にあります。HTTP と通常の5分間隔の処理は既存の Worker に委譲します。時限検証時のみ比較用エントリに切り替え、毎分トリガー、専用の `BENCH_RUN`、Unixミリ秒の終了時刻 `BENCH_UNTIL` を指定します。スロット0〜5は各ケースのClef、Geminiの順、6は中断済みsignalの検証です。各ジョブを実行前に確保するため、自動再実行はしません。実機検証後は通常エントリへ戻し、臨時トリガーと比較用変数を外します。
+| 対象 | 検証範囲と前提 |
+|---|---|
+| [test/cpu.test.ts](test/cpu.test.ts) | 起動後の workerd 子プロセスの累積 CPU 時間を `ps` で計測する参考値。実機の単独リクエスト計測は [docs/phase1-readiness.md](docs/phase1-readiness.md) に記載 |
+| [test/events.test.ts](test/events.test.ts) | テスト専用の `HOOK_TRANSPORT` でローカル受信サーバーへ配送し、AES-GCM 暗号化・鍵ローテーション・リダイレクト拒否・`410`/`413`/`503` の分岐を検証 |
+| [test/models.test.ts](test/models.test.ts) | モックの AI・GCP とマスク済み架空入力で、非ブロッキング実行とエラー記録を検証 |
+| [src/benchmark.ts](src/benchmark.ts) | 架空の3例だけで Clef 2 と Gemini Decision 2 を比較する臨時エントリ。通常運用は `src/index.ts` を使用し、テスト用テーブル定義は [test/bench-jobs.sql.txt](test/bench-jobs.sql.txt) に配置 |
