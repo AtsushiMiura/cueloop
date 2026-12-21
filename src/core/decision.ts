@@ -57,6 +57,10 @@ export async function decide(t: Tx, x: Row, w: Row) {
   }
   const stop = ['mute', 'resolve_elsewhere'].includes(action),
     run = action === 'proceed' || (action === 'steer' && x.execute === true);
+  if (run && b.expires_at) {
+    const exp = Date.parse(b.expires_at);
+    check(Number.isNaN(exp) || exp > t.now, 'CUE_EXPIRED');
+  }
   const wide = stop || x.scope === 'work_wide';
   const option = b.options?.find((o: Row) => o.id === x.selected_option_id);
   check(!x.selected_option_id || option, 'INVALID_OPTION');

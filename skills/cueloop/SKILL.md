@@ -27,32 +27,62 @@ description: Use CueLoop over MCP to retrieve prior decisions, request human inp
 
 ## 3. カードを作る・改訂する
 
-`create_cue` の最小例。IDと版は取得値に、出典と時刻は確認した事実に置き換える。
+`create_cue` の推奨例（1判断・1更新対象・1主要操作、推奨1案と具体プレビュー・反映先・出典URL・判断期限を含む）。IDと版は取得値に、出典と時刻は確認した事実に置き換える。
 
 ```json
 {
   "work_id": "sample-work",
   "confirmed_state_version": 0,
   "idempotency_key": "sample-cue-1",
-  "question": "説明会には全期間の集計を使いますか？",
+  "presentation_mode": "framed_proposal",
+  "question": "説明会資料の対象期間と逆算スケジュールをタスク #47 へ反映しますか？",
+  "proposal_summary": "全期間の集計を前提に、1/10レビュー・1/12提出の逆算計画をタスク #47 説明欄へ追記する案を推奨します。",
   "facts": [{
     "fact_type": "quote",
-    "quote_or_fact": "説明会向けに対象期間を決めてください。",
-    "source_id_or_url": "request-1",
-    "source_label": "架空の依頼",
+    "quote_or_fact": "説明会向けに対象期間と提出日程を決めてください。",
+    "source_id_or_url": "https://mail.example.test/messages/request-1",
+    "source_label": "架空の依頼メール",
     "observed_at": "2026-01-05T09:00:00+09:00"
   }],
-  "will_change": ["集計案の対象期間"],
-  "will_not_touch": ["原本と配布先"],
-  "allowed_operations": [],
-  "forbidden_operations": ["send", "update_original"]
+  "diff_summary": "前回は総数のみの予定でしたが、説明会向けに期間と逆算期日の確定が必要になりました。",
+  "unverified_assumptions": ["初回参加者のみの別表が必要かは未確認"],
+  "expires_at": "2026-01-07T18:00:00+09:00",
+  "target_ref": {
+    "provider": "tracker",
+    "id": "TASK-47",
+    "label": "TASK-47 説明会資料準備",
+    "url": "https://tracker.example.test/issue/TASK-47",
+    "version": { "kind": "updated_at", "value": "2026-01-05T08:30:00Z" },
+    "write_guard": "read_compare"
+  },
+  "will_change": ["TASK-47 の説明欄に確定方針と逆算スケジュールを追記する"],
+  "will_not_touch": ["原本データ、外部への送信、他タスクの作成・変更"],
+  "allowed_operations": ["patch_issue"],
+  "forbidden_operations": ["send", "overwrite_original"],
+  "options": [
+    {
+      "id": "all_period",
+      "label": "全期間で集計し逆算計画を追記",
+      "action_verb": "反映する",
+      "is_recommended": true,
+      "effect": "TASK-47 の説明欄に全期間方針と 1/10 レビュー・1/12 提出の期日を追記します。",
+      "draft_preview": "【確定方針】全期間データを集計\n【逆算計画】1/10 17:00 初稿レビュー → 1/12 15:00 提出"
+    },
+    {
+      "id": "recent_only",
+      "label": "直近四半期のみに絞って追記",
+      "action_verb": "反映する",
+      "effect": "TASK-47 の説明欄に直近四半期限定の方針のみ追記します。",
+      "draft_preview": "【確定方針】直近四半期のみを対象に集計"
+    }
+  ]
 }
 ```
 
-- 上の項目はすべて必須。`facts`、`will_change`、`will_not_touch` は各1件以上。事実には任意で `source_version`、`fact_hash` を付ける。日時はタイムゾーン付きISO 8601。根拠や範囲に「確認済み」「特になし」「未定」「N/A」「TBD」や記号だけの仮置きを使わない。
-- **1判断・主要対象1つ**。`allowed_operations` は0〜1件、`forbidden_operations` と重複不可。空の許可リストでは外部更新しない。`target_ref` 指定時は許可操作を必ず1件にし、`provider`、`id`、`write_guard` を指定する。`url` は任意。`expected_version` と `read_compare` では `version: {kind, value}`（両方文字列）も必須。`none` は版を省略できるが原本反映不可。更新するなら必ず対象を明示する。許可リストの実行時照合はエージェントの責任。
-- `create_cue` だけに同じ案件内の `parent_cue_id` を指定できる。`pending` または `deferred_to_pc` のカードがあれば新規発行しない。改訂は作成者だけが `revise_cue` に共通項目一式と `cue_id`、現行の `revision`（1以上）、新しい冪等キーを渡す。差分更新不可。版はサーバーが進める。PC保留中の改訂は `pending` に戻るので、明確な変更がなければ維持する。
-- 任意の `presentation_mode` は前提が揺れるなら `evidence_first`、軽微な変更なら `framed_proposal`。`diff_summary`、`unverified_assumptions[]`、`side_note`、`non_blocking_work` は必要時のみ。`options[]` は `{id, label, action_verb}` と任意の真偽値 `is_recommended`。選択肢のIDは重複させない。現行の簡易UIには操作リストや対象の版が表示されない。質問・事実・ラベル・変更範囲から対象と許可する操作が一意に伝わるようにする。
+- 必須項目は `work_id`、`confirmed_state_version`、`idempotency_key`、`question`、`facts`（1件以上）、`will_change`（1件以上）、`will_not_touch`（1件以上）、`allowed_operations`、`forbidden_operations`（互換上 `options` や `target_ref` は任意だが、実運用では上のように具体化する）。事実には任意で `source_version`、`fact_hash` を付ける。日時はタイムゾーン付きISO 8601。根拠や範囲に「確認済み」「特になし」「未定」「N/A」「TBD」や記号だけの仮置きを使わない。本人用メモの構成相談のような非破壊の下準備だけでカード化せず、承認後に具体的な反映・下書き更新が走る判断だけを出す。
+- **1判断・1更新対象・1主要操作**。親タスクの更新と複数子タスクの作成を1枚のカードに束ねない。`allowed_operations` は0〜1件、`forbidden_operations` と重複不可。空の許可リストでは外部更新しない。`target_ref` 指定時は許可操作を必ず1件にし、`provider`、`id`、`write_guard` を指定する（`write_guard: "none"` でも許可操作1件が必要）。`label` と `url` は任意（人間が反映先を一目で辿れるよう極力付与する）。`expected_version` と `read_compare` では `version: {kind, value}`（両方文字列）も必須。`none` は版を省略できるが原本反映不可。新規下書きなど事前に版が存在しない作成系では `target_ref` を省略する。許可リストの実行時照合はエージェントの責任。
+- `create_cue` だけに同じ案件内の `parent_cue_id` を指定できる。`pending` または `deferred_to_pc` のカードがあれば新規発行しない。また同一案件に未受領・リース中・要照合の判断が残っていないかも事前確認する。改訂は作成者だけが `revise_cue` に共通項目一式と `cue_id`、現行の `revision`（1以上）、新しい冪等キーを渡す。差分更新不可。版はサーバーが進める。PC保留中の改訂は `pending` に戻るので、明確な前提変更がなければ維持する。
+- 仮説と推奨案なしに「どうしますか？」だけのカードを出さない。`presentation_mode` は1案推奨なら `framed_proposal`（既定）、前提・目的が揺れるなら `evidence_first`（UIでは一次事実・差分を質問や選択肢より先に表示）。`proposal_summary`、`diff_summary`、`unverified_assumptions[]`、`expires_at`（プロジェクト納品日ではなくこの判断が有効な最終時刻。超過後は実行ブロック）、`side_note`、`non_blocking_work` を適宜埋める。`options[]` は `{id, label, action_verb}` に加え、推奨案（最大1件）への `is_recommended: true`、各案の具体的な実行先と内容を示す `effect`、追記文・計画・下書き文面を示す `draft_preview` を極力付ける。選択肢のID重複および推奨2件以上はサーバー側で拒否される。
 - `continuation` には任意で `target_agent_id`（同じ所有者の有効なエージェント）、`resume_ref`、`next_step_hint` を指定する。委任先の指定がなければ同じ所有者の他の権限保持者も受領できる。
 
 ### 静観中の再提案

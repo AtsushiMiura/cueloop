@@ -4,7 +4,7 @@ import { invoke, expire } from './core/index.ts';
 import { drain, type Hooks } from './events.ts';
 import type { ModelEnv } from './models.ts';
 import { read, Problem, type Row } from './db/index.ts';
-import { page } from './ui/index.ts';
+import { page, scriptHash } from './ui/index.ts';
 import { identity } from './auth/access.ts';
 import { oauth } from './auth/oauth.ts';
 export type Env = Hooks &
@@ -69,8 +69,7 @@ async function route(req: Request, e: Env, ctx: ExecutionContext) {
     return new Response(html, {
       headers: {
         'content-type': 'text/html;charset=utf-8',
-        'content-security-policy':
-          "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'",
+        'content-security-policy': `default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-${await scriptHash()}'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'`,
         'X-Content-Type-Options': 'nosniff',
         'Referrer-Policy': 'no-referrer',
       },
@@ -96,7 +95,7 @@ async function route(req: Request, e: Env, ctx: ExecutionContext) {
       Date.now(),
     );
     const items = await read(e.DB).all(
-      "SELECT w.title,w.confirmed_state_version,c.cue_id,c.work_id,c.status,c.revision,r.body,d.delivery_status,d.decision_id,d.instruction,e.evidence FROM cues c JOIN works w USING(work_id) JOIN cue_revisions r USING(cue_id,revision) LEFT JOIN (SELECT *,json_extract(body,'$.instruction') instruction FROM decisions WHERE validity='active') d ON d.decision_id=(SELECT decision_id FROM decisions WHERE cue_id=c.cue_id AND validity='active' ORDER BY rowid DESC LIMIT 1) LEFT JOIN executions e ON e.execution_id=d.active_execution_id WHERE w.owner_user_id=? ORDER BY r.created_at DESC",
+      "SELECT w.title,w.confirmed_state_version,w.external_ref,w.confirmed_state,c.cue_id,c.work_id,c.status,c.revision,r.body,r.created_at,d.delivery_status,d.decision_id,d.revision AS decision_revision,d.effective_confirmed_state_version,d.instruction,d.action_type,d.decided_at,d.selected_option_id,d.scope,e.status AS execution_status,e.ack_summary,COALESCE(json_extract(e.reconciliation,'$.evidence'),e.evidence) AS evidence,json_extract(e.reconciliation,'$.at') AS reconciled_at FROM cues c JOIN works w USING(work_id) JOIN cue_revisions r USING(cue_id,revision) LEFT JOIN (SELECT *,json_extract(body,'$.instruction') instruction,json_extract(body,'$.selected_option_id') selected_option_id FROM decisions WHERE validity='active') d ON d.decision_id=(SELECT decision_id FROM decisions WHERE cue_id=c.cue_id AND validity='active' ORDER BY rowid DESC LIMIT 1) LEFT JOIN executions e ON e.execution_id=d.active_execution_id WHERE w.owner_user_id=? ORDER BY r.created_at DESC",
       owner,
     );
     return Response.json({
