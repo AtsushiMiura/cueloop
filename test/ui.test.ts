@@ -4,7 +4,7 @@ import { JSDOM } from 'jsdom';
 import { runtime } from './support.ts';
 import { demo } from './demo.ts';
 
-async function openInbox(t, setup = demo) {
+async function openInbox(t, setup = demo, access = false) {
   const a = await runtime();
   t.after(() => a.close());
   const c = setup ? await setup(a) : null;
@@ -12,14 +12,15 @@ async function openInbox(t, setup = demo) {
   const res = await fetch(url);
   assert.equal(res.status, 200);
   const csp = res.headers.get('content-security-policy') || '';
-  const dom = new JSDOM(await res.text(), {
+  const html = await res.text();
+  const dom = new JSDOM(access ? html.replace(/<form id="login">.*?<\/form>/s, '') : html, {
     url,
     runScripts: 'dangerously',
     beforeParse(w) {
       w.fetch = (path, opts) =>
         fetch(new URL(path, url), {
           ...opts,
-          headers: { ...opts.headers, Origin: new URL(url).origin },
+          headers: { ...opts.headers, Origin: new URL(url).origin, ...(access && { 'X-Human-Pin': a.pin }) },
         });
     },
   });
@@ -33,8 +34,10 @@ async function openInbox(t, setup = demo) {
     }
     assert.fail($('#msg').textContent || 'UI timeout');
   }
-  $('#pin').value = a.pin;
-  $('#login button').click();
+  if (!access) {
+    $('#pin').value = a.pin;
+    $('#login button').click();
+  }
   if (c) await until(() => $('article'));
   else await until(() => $('nav button'));
   const pending = async () =>
@@ -47,8 +50,45 @@ async function openInbox(t, setup = demo) {
         arguments: { ...args, idempotency_key: crypto.randomUUID() },
       })
     ).result;
-  return { a, c, $, $$, until, pending, tool, csp };
+  return { a, c, $, $$, until, pending, tool, csp, window: dom.window };
 }
+
+test('Access expiry offers same-site login without replaying a decision or losing input', async (t) => {
+  const { $, until, window } = await openInbox(t, demo, true);
+  const original = window.fetch;
+  const requests = [];
+  window.fetch = async (_, opts) => {
+    requests.push([opts.method, opts.redirect]);
+    return { type: 'opaqueredirect' };
+  };
+  $('textarea').value = '送信内容';
+  $('textarea').oninput();
+  $('article .primary').click();
+  await until(() => $('#msg a'));
+  assert.deepEqual(requests, [['POST', 'manual']]);
+  assert.equal($('#msg a').href, window.location.origin + '/');
+  assert.equal($('#msg a').target, '_blank');
+  assert.match($('#msg').textContent, /再送する前に/);
+  assert.equal($('textarea').value, '送信内容');
+
+  for (const response of [
+    new Response(null, { status: 401 }),
+    new Response('login', { headers: { 'Content-Type': 'text/html' } }),
+    null,
+  ]) {
+    window.fetch = async () => {
+      if (!response) throw new TypeError('Failed to fetch');
+      return response;
+    };
+    const old = $('#msg a');
+    $('#refresh').click();
+    await until(() => $('#msg a') && $('#msg a') !== old);
+    assert.match($('#msg').textContent, response ? /有効期限/ : /接続を確認/);
+  }
+  window.fetch = original;
+  $('#refresh').click();
+  await until(() => !$('#msg').textContent);
+});
 
 test('refreshed Inbox enforces hash CSP, shows host links, previews work_wide, and preserves deselected option on replace (B1)', async (t) => {
   const { c, $, until, pending, csp } = await openInbox(t);
