@@ -44,21 +44,24 @@ CueLoop は、プロアクティブエージェントからの確認依頼を集
 
 ## ローカルでの起動と検証
 
-macOS、Node.js 26.15、npm で動作確認しています。ローカル検証では実アカウント、Access、OAuth、外部 API キーを使いません。
+macOS、Node.js 26.15.0、pnpm 12.31.0 で動作確認しています。ローカル検証では実アカウント、Access、OAuth、外部 API キーを使いません。
+
+mise をシェルで有効にしてから実行します。初回は `mise.toml` の内容を確認し、必要に応じて `mise trust` を実行してください。
 
 1. 依存関係をロックファイルから復元し、型検査・マイグレーション検査・全テストを実行します。
 
 ```sh
-npm ci
-npm run check
-npm run check:migrations
-npm test
+mise install
+pnpm install --frozen-lockfile
+pnpm run check
+pnpm run check:migrations
+pnpm test
 ```
 
 2. ローカル開発サーバーを起動します。
 
 ```sh
-npm run dev
+pnpm run dev
 ```
 
 3. ターミナルに表示されるループバック URL をブラウザで開き、同じターミナルの Human PIN を入力します。架空の説明会カードが1件登録されています。
@@ -85,7 +88,7 @@ PIN と PAT は起動ごとにランダム生成します。ターミナルの�
 3. D1 マイグレーション 5本を番号順に適用し、`users` と `auth_identities` に本人確認済みの `issuer` と `subject` を登録します。メールアドレスのみでの自動登録は行いません。
 4. UI ホスト全域と MCP ホストの `/oauth/authorize` に Cloudflare Access を設定し、`ACCESS_ISSUER`・`UI_AUD`・`AUTHORIZE_AUD`・`OAUTH_REDIRECTS` を指定します。開発用 PIN は両ホスト未設定のループバック環境でのみ有効にできます。
 5. MCP Events を使う場合は、32バイト乱数の Base64 文字列を Workers Secret の `HOOK_KEY` に登録し、管理者が確認した配信先ホスト1件を `HOOK_HOST` に設定します。既存の `HOOK_KEY` を上書きすると保存済みの購読情報を復号できなくなるため、鍵を変更したら再購読が必要です。
-6. `npx wrangler deploy --dry-run -c wrangler.local.jsonc --env dev` でバインディングと互換フラグを確認してから配備します。定期処理は5分間隔の Cron で期限切れリースの隔離と Outbox 配送を実行します。
+6. `pnpm exec wrangler deploy --dry-run -c wrangler.local.jsonc --env dev` でバインディングと互換フラグを確認してから配備します。定期処理は5分間隔の Cron で期限切れリースの隔離と Outbox 配送を実行します。
 
 配備時のコスト対策として、公開 `/oauth/register` への WAF レート制限と、Workers・D1 の利用量アラート設定を推奨しています。詳細は [docs/phase1-roadmap.md](docs/phase1-roadmap.md) にまとめています。
 
@@ -95,12 +98,12 @@ PIN と PAT は起動ごとにランダム生成します。ターミナルの�
 
 | コマンド | 検証内容 |
 |---|---|
-| `npm run check:public` | Git インデックス上の全追跡ファイルから、ローカル専用設定・既知の機密トークン形式・未許可ドメインの混入を検出 |
-| `npm run check:migrations` | 空のインメモリ SQLite に全マイグレーションを適用し、外部キー制約の整合性を検証 |
-| `npm run check` | TypeScript の型検査を実行 |
-| `npm test` | SQLite 単体テストと Miniflare（Workers D1 binding）結合テスト、Events・モデル・仮 UI・CPU の各テストを実行 |
+| `pnpm run check:public` | Git インデックス上の全追跡ファイルから、ローカル専用設定・既知の機密トークン形式・未許可ドメインの混入を検出 |
+| `pnpm run check:migrations` | 空のインメモリ SQLite に全マイグレーションを適用し、外部キー制約の整合性を検証 |
+| `pnpm run check` | TypeScript の型検査を実行 |
+| `pnpm test` | SQLite 単体テストと Miniflare（Workers D1 binding）結合テスト、Events・モデル・仮 UI・CPU の各テストを実行 |
 
-公開リポジトリに push する前に、変更をステージした状態でリポジトリ直下から `npm run check:public` を実行してください。差分に個人情報が含まれていないことも目視で確認します。
+公開リポジトリに push する前に、変更をステージした状態でリポジトリ直下から `pnpm run check:public` を実行してください。差分に個人情報が含まれていないことも目視で確認します。
 
 ## テストと固定入力ベンチマーク
 

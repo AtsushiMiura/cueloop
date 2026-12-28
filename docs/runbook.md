@@ -7,9 +7,9 @@
 配備を止める。履歴から正常版を選び、現行スキーマ、必要なバインディングと秘密鍵に互換性があることを確認する。互換性がなければ切り戻さず、修正版を準備する。[Workerのロールバック](https://developers.cloudflare.com/workers/configuration/versions-and-deployments/rollbacks/) でD1やKVの内容は戻らない。
 
 ```sh
-npx --no-install wrangler deployments list -c wrangler.local.jsonc -e dev
-npx --no-install wrangler rollback "${GOOD_VERSION:?}" -c wrangler.local.jsonc -e dev
-npx --no-install wrangler deployments status -c wrangler.local.jsonc -e dev
+pnpm exec wrangler deployments list -c wrangler.local.jsonc -e dev
+pnpm exec wrangler rollback "${GOOD_VERSION:?}" -c wrangler.local.jsonc -e dev
+pnpm exec wrangler deployments status -c wrangler.local.jsonc -e dev
 ```
 
 正常版への配分100%と、同じWorker ID、D1・OAuth用KV・GCP・AI・Secret名、互換フラグ、2ホスト、Access保護、Cronを照合する。`workers_dev` と `preview_urls` は両方無効。認証済みInboxとPullの成功、未認証アクセスの拒否を確認する。
@@ -20,9 +20,9 @@ npx --no-install wrangler deployments status -c wrangler.local.jsonc -e dev
 2. [Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/) で事故直前の時刻をUTCのRFC 3339形式で指定する。現在と復元先を区別し、復元先のブックマークを確認してから最終行を実行する。復元先以降の変更は失われる。
 
 ```sh
-npx --no-install wrangler d1 time-travel info DB -c wrangler.local.jsonc -e dev
-npx --no-install wrangler d1 time-travel info DB --timestamp "${BEFORE_UTC:?}" -c wrangler.local.jsonc -e dev
-npx --no-install wrangler d1 time-travel restore DB --bookmark "${RESTORE_BOOKMARK:?}" -c wrangler.local.jsonc -e dev
+pnpm exec wrangler d1 time-travel info DB -c wrangler.local.jsonc -e dev
+pnpm exec wrangler d1 time-travel info DB --timestamp "${BEFORE_UTC:?}" -c wrangler.local.jsonc -e dev
+pnpm exec wrangler d1 time-travel restore DB --bookmark "${RESTORE_BOOKMARK:?}" -c wrangler.local.jsonc -e dev
 ```
 
 3. 遮断中にスキーマ・外部キー、復元で戻った認証情報・購読・未配送Outboxを点検し、失効を再適用する。復元点以降に消えた受領・報告・冪等キーも退避記録と外部履歴で照合する。外部の変更は巻き戻らない。

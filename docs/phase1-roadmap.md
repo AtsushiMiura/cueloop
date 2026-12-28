@@ -94,10 +94,10 @@
 
 ### 5.3 CI/CD（Public Repo × 非公開デプロイ設定の分離）
 - [GitHub Actions CI](../.github/workflows/ci.yml) は PR / push ごとに次の4項目を検証する。
-  1. 型チェック（`npm run check`）
-  2. 全テスト（`npm test`、SQLite 単体 ＋ Workers D1 binding 結合）
-  3. 空 DB への全 `migrations/*.sql` 順次適用と外部キー検査（`npm run check:migrations`）
-  4. 機密・固有ID混入ガード（`npm run check:public`）。追跡中のローカル設定、未許可ドメイン、プロジェクト番号、Worker ID、PAT等の既知形式を検出する。公開前にもローカルで実行する。
+  1. 型チェック（`pnpm run check`）
+  2. 全テスト（`pnpm test`、SQLite 単体 ＋ Workers D1 binding 結合）
+  3. 空 DB への全 `migrations/*.sql` 順次適用と外部キー検査（`pnpm run check:migrations`）
+  4. 機密・固有ID混入ガード（`pnpm run check:public`）。追跡中のローカル設定、未許可ドメイン、プロジェクト番号、Worker ID、PAT等の既知形式を検出する。公開前にもローカルで実行する。
 - **CD（安全デプロイ）**：
   - Wrangler `>= 4.175.0` 固定、`wrangler deploy --dry-run` で `fetch_redirect_error` 互換フラグと `federated_credentials` バインディング（環境ブロックへ明記）を確認。
   - 問題時は `wrangler rollback` で即復旧。Phase 2 で `dev` / `prod` 2環境分離＋保護ブランチ CD へ移行。
