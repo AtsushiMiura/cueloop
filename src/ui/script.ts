@@ -80,21 +80,42 @@ function group(c) {
   return 3;
 }
 
+class LoginError extends Error {}
+
+function showError(error, submitting = false) {
+  const msg = $("#msg");
+  msg.textContent = error.message;
+  if (!(error instanceof LoginError)) return;
+  const link = el(msg, "a", "再ログイン（別タブ）");
+  link.href = "/";
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  if (submitting) el(msg, "div", "再送する前に、別タブで回答が反映されているか確認してください。");
+  msg.scrollIntoView?.({ block: "nearest" });
+}
+
 async function api(body) {
   const r = await fetch("/api/human/" + (body ? "submit_decision" : "inbox"), {
     method: body ? "POST" : "GET",
+    // Access can redirect to a different origin blocked by connect-src.
+    redirect: access ? "manual" : "follow",
     headers: {
       ...(access ? { "X-CueLoop-CSRF": "1" } : { "X-Human-Pin": pin }),
       "Content-Type": "application/json",
     },
     body: body ? JSON.stringify(body) : undefined,
+  }).catch((error) => {
+    if (!access) throw error;
+    throw new LoginError("通信できません。接続を確認し、改善しない場合は再ログインしてください。 ");
   });
+  const html = r.headers?.get("content-type")?.includes("text/html");
+  if (access && (r.type === "opaqueredirect" || r.status === 401 || (r.ok && html)))
+    throw new LoginError("認証の有効期限が切れた可能性があります。 ");
+  if (html) throw Error("読み込めませんでした（HTTP " + r.status + "）。接続やアクセス権を確認してください。");
   if (!r.ok)
     throw Error(
       r.status === 401
-        ? access
-          ? "再ログインしてください"
-          : "PINを確認してください"
+        ? "PINを確認してください"
         : (await r.json()).code + " ・ 更新して内容を確認してください",
     );
   return r.json();
@@ -134,7 +155,7 @@ async function load() {
     $("#msg").textContent = "";
     render();
   } catch (e) {
-    $("#msg").textContent = e.message;
+    showError(e);
   }
 }
 
@@ -592,7 +613,7 @@ function render() {
               : 4;
         await load();
       } catch (e) {
-        $("#msg").textContent = e.message;
+        showError(e, true);
         syncState();
         for (const sb of subButtons) sb.disabled = false;
       }
