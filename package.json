@@ -2,6 +2,7 @@
   "name": "cueloop",
   "type": "module",
   "private": true,
+  "packageManager": "pnpm@12.31.0",
   "scripts": {
     "test": "node --test --test-concurrency=1 test/*.test.ts",
     "check": "tsc --noEmit",
@@ -24,8 +25,5 @@
     "prettier": "3.10.3",
     "typescript": "5.9.3",
     "wrangler": "4.175.0"
-  },
-  "overrides": {
-    "workerd": "1.20261216.1"
   }
 }

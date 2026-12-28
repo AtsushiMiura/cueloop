@@ -24,8 +24,16 @@ jobs:
         run: node scripts/check-public.mjs
       - name: Apply migrations to empty SQLite and check foreign keys
         run: node scripts/check-migrations.mjs
-      - run: npm ci
+      - name: Install pinned pnpm
+        run: |
+          manager=$(node -p 'require("./package.json").packageManager')
+          [[ "$manager" =~ ^pnpm@[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          grep -Fx "node = \"$(node -p 'process.versions.node')\"" mise.toml
+          grep -Fx "pnpm = \"${manager#pnpm@}\"" mise.toml
+          npm install --global --prefix "$RUNNER_TEMP/tools" "$manager"
+          echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
+      - run: pnpm install --frozen-lockfile
       - name: Type check
-        run: npm run check
+        run: pnpm run check
       - name: Run SQLite and Workers D1 tests
-        run: npm test
+        run: pnpm test
